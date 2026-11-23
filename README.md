@@ -1,55 +1,76 @@
-# Heizölpreis (heizöl24) im Home-Assistant-Dashboard
+# Heizöl24 Preis für Home Assistant
 
-Konfiguriert für **30982 Pattensen**, **1500 L**, **1 Entladestelle**, **60 m Schlauch**.
+Zeigt den aktuellen Heizölpreis von **heizöl24** für deine Bestellung (PLZ, Menge,
+Entladestellen, Schlauchlänge), den Verlauf und einen groben **Preistrend**.
 
-| Datei | Inhalt |
+## Installation mit einem Klick
+
+**1. Über HACS installieren**
+
+[![In HACS öffnen](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=root1504&repository=ha-heizoel24&category=integration)
+
+Im HACS-Dialog auf **Herunterladen** klicken, danach Home Assistant **neu starten**.
+
+**2. Integration hinzufügen**
+
+[![Integration hinzufügen](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=heizoel24)
+
+Im Formular eintragen:
+- **Postleitzahl:** z. B. 30982
+- **Bestellmenge:** z. B. 1500 L
+- **Entladestellen:** z. B. 1
+- **Schlauchlänge:** z. B. 60 m
+
+Die Angaben lassen sich später über **Konfigurieren** ändern.
+
+**3. Optional: KI-Einschätzung der Weltlage**
+
+[![Blueprint importieren](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Froot1504%2Fha-heizoel24%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fheizoel24_ki_trend.yaml)
+
+Aus dem Blueprint eine Automation erstellen und deine AI-Task-Entität auswählen.
+Das setzt Home Assistant ab Version 2025.8 voraus, außerdem eine KI-Integration wie
+Anthropic, OpenAI oder Gemini, am besten mit Websuche.
+
+**4. Dashboard-Karte**
+
+Dashboard bearbeiten → **Karte hinzufügen** → **Manuell** → den Inhalt von
+[`dashboard_karte.yaml`](dashboard_karte.yaml) einfügen. Für Karten gibt es leider keinen Installations-Button.
+
+## Sensoren
+
+| Entität | Bedeutung |
 |---|---|
-| `heizoel24_package.yaml` | Preis je 100 L, Gesamtpreis 1500 L, Brent/EUR-USD, Trend-Sensor |
-| `dashboard_karte.yaml` | Fertige Dashboard-Karte inkl. 30-Tage-Grafik |
-| `heizoel24_ki_trend.yaml` | *Optional:* tägliche KI-Einschätzung der Weltlage |
+| `sensor.heizoel24_preis` | Bestpreis in € je 100 L |
+| `sensor.heizoel24_gesamtpreis` | Preis für die gesamte Bestellmenge |
+| `sensor.heizoel24_trend` | `steigend` / `seitwaerts` / `fallend` |
+| `sensor.heizoel24_trend_score` | Zahlenwert hinter dem Trend |
+| `sensor.heizoel24_aenderung_7_tage` | Heizöl-Preisänderung über 7 Tage in % |
+| `sensor.heizoel24_brent` | Brent-Rohöl in USD |
+| `sensor.heizoel24_brent_eur_aenderung_5_tage` | Brent in Euro, Änderung über 5 Tage in % |
+| `sensor.heizoel24_eurusd` | Wechselkurs EUR/USD |
+| `sensor.heizoel24_ki_trend` | KI-Einschätzung, mit Begründung als Attribut |
 
-## Installation
-
-1. Ordner `config/packages/` anlegen und `heizoel24_package.yaml` (und optional `heizoel24_ki_trend.yaml`) hineinkopieren.
-2. In `configuration.yaml`:
-   ```yaml
-   homeassistant:
-     packages: !include_dir_named packages
-   ```
-3. *Entwicklerwerkzeuge → YAML → Konfiguration prüfen*, danach Home Assistant neu starten.
-4. Dashboard → Bearbeiten → Karte hinzufügen → **Manuell** → Inhalt von `dashboard_karte.yaml` einfügen.
-
-## Entitäten
-
-- `sensor.heizol_preis_100_l`: Preis in € je 100 L für genau diese Bestellung (60 m Schlauch über `hose=hose_l`)
-- `sensor.heizol_gesamtpreis_1500_l`: Preis × 15
-- `sensor.heizol_trend`: `steigend` / `seitwärts` / `fallend`, Attribute `score` und `empfehlung`
-- `sensor.brent_rohol`, `sensor.eur_usd_kurs`: Marktindikatoren
+Außerdem gibt es den Dienst `heizoel24.set_ki_trend`, den der Blueprint benutzt.
 
 ## So entsteht der Trend
 
-Weltpolitische Ereignisse (OPEC+, Nahost, Russland, Sanktionen, US-Lagerbestände)
-schlagen sich zuerst im **Brent-Ölpreis** nieder. Für uns zählt außerdem der **Euro-Dollar-Kurs**.
-Der Heizölpreis folgt mit einigen Tagen Verzögerung. Daraus wird ein Score gebildet:
+Weltpolitische Ereignisse wie OPEC+-Beschlüsse, Konflikte, Sanktionen oder US-Lagerbestände
+zeigen sich zuerst im **Brent-Ölpreis**. Für uns zählt dazu der **Euro-Dollar-Kurs**.
+Der Heizölpreis folgt mit einigen Tagen Verzögerung.
 
 ```
-Score = 0,6 × Änderung Brent in EUR (5 Tage, %) + 0,4 × Änderung Heizöl (7 Tage, %)
-Score > +1,5 → steigend   |   Score < −1,5 → fallend   |   sonst seitwärts
+Score = 0,6 × Brent in EUR (Änderung 5 Tage, %) + 0,4 × Heizöl (Änderung 7 Tage, %)
+> +1,5 → steigend   |   < −1,5 → fallend   |   sonst seitwärts
 ```
 
-Der Trend ist ein grober Hinweis und keine Prognose. Gewichte und Schwellen lassen sich im Package anpassen.
-
-**Optional (`heizoel24_ki_trend.yaml`):** Einmal am Tag bewertet ein KI-Modell über
-`ai_task.generate_data` die aktuelle Nachrichtenlage und schreibt Richtung und Begründung
-in Helfer-Entitäten, die die Dashboard-Karte mit anzeigt. Dafür braucht es HA ≥ 2025.8
-und eine AI-Task-Entität, z. B. von Anthropic, OpenAI oder Gemini, am besten mit
-aktivierter Websuche. `ai_task.DEINE_ENTITAET` muss angepasst werden.
+Die Heizöl-Änderung fließt erst ein, wenn die Integration mindestens einen Tag läuft.
+Der Trend ist ein grober Hinweis und keine Prognose.
 
 ## Hinweise
 
-- Die Grafik nutzt die **Langzeitstatistik**. Deshalb reicht der Monat auch dann, wenn der
-  Recorder Daten nur 10 Tage aufbewahrt. Sie füllt sich ab der Installation.
+- Der Preis wird stündlich abgefragt. Die 30-Tage-Grafik nutzt die Langzeitstatistik und
+  füllt sich ab der Installation.
 - `DailyPriceXml.ashx` ist eine inoffizielle Schnittstelle von heizöl24 und kann sich ändern.
-  Prüfe nach dem Start den Preis einmal mit dem Wert auf heizoel24.de mit denselben Angaben
-  (1500 L, 60 m Schlauch).
-- Abfrage stündlich (`scan_interval: 3600`). Häufiger ist nicht sinnvoll.
+  Vergleiche den Preis nach der Einrichtung einmal mit heizoel24.de.
+- Marktdaten stammen von Yahoo Finance. Fällt Yahoo aus, läuft der Heizölpreis trotzdem weiter.
+- Ohne HACS gibt es die reine YAML-Variante im Ordner [`yaml-variante/`](yaml-variante/).

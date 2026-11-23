@@ -1,0 +1,113 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Heizöl24 einrichten",
+        "description": "Angaben wie im heizöl24-Preisrechner. Der Preis wird stündlich abgerufen.",
+        "data": {
+          "zipcode": "Postleitzahl (Lieferort)",
+          "litre": "Bestellmenge",
+          "unloading_points": "Entladestellen",
+          "hose": "Schlauchlänge"
+        }
+      }
+    },
+    "error": {
+      "invalid_zipcode": "Bitte eine 5-stellige deutsche Postleitzahl eingeben.",
+      "no_price": "heizöl24 hat für diese Angaben keinen Preis geliefert.",
+      "cannot_connect": "heizöl24 ist nicht erreichbar."
+    },
+    "abort": {
+      "already_configured": "Diese Bestellung ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Bestellung ändern",
+        "data": {
+          "zipcode": "Postleitzahl (Lieferort)",
+          "litre": "Bestellmenge",
+          "unloading_points": "Entladestellen",
+          "hose": "Schlauchlänge"
+        }
+      }
+    },
+    "error": {
+      "invalid_zipcode": "Bitte eine 5-stellige deutsche Postleitzahl eingeben.",
+      "no_price": "heizöl24 hat für diese Angaben keinen Preis geliefert.",
+      "cannot_connect": "heizöl24 ist nicht erreichbar."
+    }
+  },
+  "selector": {
+    "hose": {
+      "options": {
+        "standard": "Standard (bis 40 m)",
+        "hose_l": "60 m",
+        "hose_xl": "80 m"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "preis": {
+        "name": "Preis je 100 L"
+      },
+      "gesamtpreis": {
+        "name": "Gesamtpreis"
+      },
+      "trend": {
+        "name": "Trend",
+        "state": {
+          "steigend": "Steigend",
+          "seitwaerts": "Seitwärts",
+          "fallend": "Fallend"
+        },
+        "state_attributes": {
+          "score": {
+            "name": "Score"
+          }
+        }
+      },
+      "trend_score": {
+        "name": "Trend-Score"
+      },
+      "aenderung_7_tage": {
+        "name": "Änderung 7 Tage"
+      },
+      "brent": {
+        "name": "Brent Rohöl"
+      },
+      "brent_eur_aenderung_5_tage": {
+        "name": "Brent in EUR Änderung 5 Tage"
+      },
+      "eurusd": {
+        "name": "EUR/USD"
+      },
+      "ki_trend": {
+        "name": "KI-Trend",
+        "state": {
+          "steigend": "Steigend",
+          "seitwaerts": "Seitwärts",
+          "fallend": "Fallend"
+        }
+      }
+    }
+  },
+  "services": {
+    "set_ki_trend": {
+      "name": "KI-Trend setzen",
+      "description": "Speichert eine KI-Einschätzung der Preisrichtung.",
+      "fields": {
+        "richtung": {
+          "name": "Richtung",
+          "description": "Erwartete Preisrichtung"
+        },
+        "begruendung": {
+          "name": "Begründung",
+          "description": "Kurze Begründung"
+        }
+      }
+    }
+  }
+}

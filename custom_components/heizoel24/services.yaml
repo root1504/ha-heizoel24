@@ -1,0 +1,15 @@
+set_ki_trend:
+  fields:
+    richtung:
+      required: true
+      selector:
+        select:
+          options:
+            - steigend
+            - seitwaerts
+            - fallend
+    begruendung:
+      required: false
+      selector:
+        text:
+          multiline: true

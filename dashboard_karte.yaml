@@ -2,37 +2,39 @@
 type: vertical-stack
 cards:
   - type: tile
-    entity: sensor.heizol_preis_100_l
-    name: Heizöl je 100 L (Pattensen, 1500 L, 60 m Schlauch)
-    icon: mdi:oil
+    entity: sensor.heizoel24_preis
+    name: Heizöl je 100 L
     tap_action:
       action: url
-      url_path: "https://www.heizoel24.de/heizoel/angebotsliste?zipCode=30982&amount=1500&stations=1&product=1"
+      url_path: "https://www.heizoel24.de/"
   - type: glance
-    show_state: true
     entities:
-      - entity: sensor.heizol_gesamtpreis_1500_l
-        name: Gesamt 1500 L
-      - entity: sensor.heizol_trend
+      - entity: sensor.heizoel24_gesamtpreis
+        name: Gesamt
+      - entity: sensor.heizoel24_trend
         name: Trend
-      - entity: sensor.brent_rohol
+      - entity: sensor.heizoel24_brent
         name: Brent
   - type: markdown
     content: >-
-      **{{ state_attr('sensor.heizol_trend','empfehlung') }}**  
-      Heizöl 7 Tage: {{ state_attr('sensor.heizol_trend','heizoel_7d_prozent') }} % ·
-      Brent (EUR) 5 Tage: {{ state_attr('sensor.heizol_trend','brent_eur_5d_prozent') }} %
-      {% if states('input_select.heizoel_ki_trend') not in ['unknown','unavailable','unbekannt'] %}
+      {% set s = states('sensor.heizoel24_trend') %}
+      **{{ {'steigend': '📈 Preise ziehen an – eher bald kaufen',
+            'fallend': '📉 Preise geben nach – abwarten kann sich lohnen',
+            'seitwaerts': '➡️ Keine klare Richtung'}.get(s, 'Trend wird ermittelt …') }}**
 
-      🤖 KI-Einschätzung: **{{ states('input_select.heizoel_ki_trend') }}** –
-      {{ states('input_text.heizoel_ki_begruendung') }}
+      Heizöl 7 Tage: {{ states('sensor.heizoel24_aenderung_7_tage') }} % ·
+      Brent (EUR) 5 Tage: {{ states('sensor.heizoel24_brent_eur_aenderung_5_tage') }} %
+      {% set ki = states('sensor.heizoel24_ki_trend') %}
+      {% if ki not in ['unknown', 'unavailable'] %}
+
+      🤖 KI-Einschätzung: **{{ ki }}** –
+      {{ state_attr('sensor.heizoel24_ki_trend', 'begruendung') }}
       {% endif %}
-  # Langzeitstatistik -> funktioniert unabhängig von der Recorder-Aufbewahrung
   - type: statistics-graph
     title: Heizölpreis – letzte 30 Tage
     entities:
-      - entity: sensor.heizol_preis_100_l
-        name: €/100 L
+      - entity: sensor.heizoel24_preis
+        name: € je 100 L
     days_to_show: 30
     period: day
     chart_type: line

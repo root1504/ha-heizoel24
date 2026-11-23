@@ -1,0 +1,113 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Heizöl24",
+        "description": "Same values as in the heizoel24 price calculator. Updated hourly.",
+        "data": {
+          "zipcode": "Postal code (delivery)",
+          "litre": "Order amount",
+          "unloading_points": "Unloading points",
+          "hose": "Hose length"
+        }
+      }
+    },
+    "error": {
+      "invalid_zipcode": "Please enter a 5-digit German postal code.",
+      "no_price": "heizoel24 returned no price for these settings.",
+      "cannot_connect": "Cannot reach heizoel24."
+    },
+    "abort": {
+      "already_configured": "This order is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Change order",
+        "data": {
+          "zipcode": "Postal code (delivery)",
+          "litre": "Order amount",
+          "unloading_points": "Unloading points",
+          "hose": "Hose length"
+        }
+      }
+    },
+    "error": {
+      "invalid_zipcode": "Please enter a 5-digit German postal code.",
+      "no_price": "heizoel24 returned no price for these settings.",
+      "cannot_connect": "Cannot reach heizoel24."
+    }
+  },
+  "selector": {
+    "hose": {
+      "options": {
+        "standard": "Standard (up to 40 m)",
+        "hose_l": "60 m",
+        "hose_xl": "80 m"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "preis": {
+        "name": "Price per 100 L"
+      },
+      "gesamtpreis": {
+        "name": "Total price"
+      },
+      "trend": {
+        "name": "Trend",
+        "state": {
+          "steigend": "Rising",
+          "seitwaerts": "Sideways",
+          "fallend": "Falling"
+        },
+        "state_attributes": {
+          "score": {
+            "name": "Score"
+          }
+        }
+      },
+      "trend_score": {
+        "name": "Trend-Score"
+      },
+      "aenderung_7_tage": {
+        "name": "Change 7 days"
+      },
+      "brent": {
+        "name": "Brent crude"
+      },
+      "brent_eur_aenderung_5_tage": {
+        "name": "Brent in EUR change 5 days"
+      },
+      "eurusd": {
+        "name": "EUR/USD"
+      },
+      "ki_trend": {
+        "name": "AI trend",
+        "state": {
+          "steigend": "Rising",
+          "seitwaerts": "Sideways",
+          "fallend": "Falling"
+        }
+      }
+    }
+  },
+  "services": {
+    "set_ki_trend": {
+      "name": "Set AI trend",
+      "description": "Stores an AI assessment of the price direction.",
+      "fields": {
+        "richtung": {
+          "name": "Direction",
+          "description": "Expected price direction"
+        },
+        "begruendung": {
+          "name": "Reason",
+          "description": "Short reason"
+        }
+      }
+    }
+  }
+}

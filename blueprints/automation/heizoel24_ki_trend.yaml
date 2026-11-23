@@ -1,0 +1,65 @@
+blueprint:
+  name: Heizöl24 – KI-Trend der Weltlage
+  description: >-
+    Lässt einmal täglich ein KI-Modell (AI Task) die Weltlage bewerten
+    (OPEC+, Konflikte, Sanktionen, Lagerbestände, Konjunktur, EUR/USD) und
+    speichert die erwartete Heizöl-Preisrichtung im Sensor
+    `sensor.heizoel24_ki_trend`. Benötigt die Heizöl24-Integration und eine
+    AI-Task-Entität (z. B. Anthropic, OpenAI, Google Gemini), am besten mit
+    aktivierter Websuche.
+  domain: automation
+  source_url: https://github.com/root1504/ha-heizoel24/blob/main/blueprints/automation/heizoel24_ki_trend.yaml
+  input:
+    ai_task_entity:
+      name: AI-Task-Entität
+      selector:
+        entity:
+          filter:
+            - domain: ai_task
+    zeit:
+      name: Uhrzeit
+      default: "07:30:00"
+      selector:
+        time: {}
+
+triggers:
+  - trigger: time
+    at: !input zeit
+
+actions:
+  - action: ai_task.generate_data
+    data:
+      task_name: Heizöl Trend
+      entity_id: !input ai_task_entity
+      instructions: >-
+        Du bist Energiemarkt-Analyst. Schätze ein, ob der Heizölpreis in
+        Deutschland in den nächsten 2–4 Wochen eher steigt, fällt oder
+        seitwärts läuft. Berücksichtige die aktuelle Weltlage (Konflikte,
+        OPEC+, Sanktionen, Lagerbestände, Konjunktur, Wechselkurs EUR/USD,
+        Jahreszeit und Nachfrage) sowie diese aktuellen Daten:
+        Heizöl jetzt {{ states('sensor.heizoel24_preis') }} € je 100 L,
+        Änderung 7 Tage {{ states('sensor.heizoel24_aenderung_7_tage') }} %,
+        Brent {{ states('sensor.heizoel24_brent') }} USD,
+        Brent in EUR 5 Tage {{ states('sensor.heizoel24_brent_eur_aenderung_5_tage') }} %.
+        Antworte knapp auf Deutsch, Begründung maximal 200 Zeichen.
+      structure:
+        richtung:
+          description: Erwartete Preisrichtung
+          required: true
+          selector:
+            select:
+              options:
+                - steigend
+                - seitwaerts
+                - fallend
+        begruendung:
+          description: Kurze Begründung (max. 200 Zeichen)
+          required: true
+          selector:
+            text:
+    response_variable: ki
+  - action: heizoel24.set_ki_trend
+    data:
+      richtung: "{{ ki.data.richtung }}"
+      begruendung: "{{ ki.data.begruendung }}"
+mode: single
