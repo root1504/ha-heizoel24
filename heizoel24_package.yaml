@@ -1,0 +1,165 @@
+###############################################################################
+# Heizöl-Preis (heizöl24) für Home Assistant
+#
+#   Lieferort : 30982 Pattensen
+#   Menge     : 1500 Liter, 1 Entladestelle, Standard-Heizöl
+#   Schlauch  : 60 m  (heizöl24-Parameter hose=hose_l, 80 m wäre hose_xl)
+#
+# Einbinden als Package:
+#   configuration.yaml ->
+#     homeassistant:
+#       packages:
+#         heizoel24: !include packages/heizoel24_package.yaml
+###############################################################################
+
+rest:
+  # --------------------------------------------------------------------------
+  # 1) heizöl24 – tagesaktueller Bestpreis für die konkrete Bestellung
+  #    Antwort ist XML, Home Assistant wandelt sie automatisch in value_json um.
+  #    Der Preis wird von heizöl24 in EUR je 100 Liter geliefert.
+  # --------------------------------------------------------------------------
+  - resource: >-
+      https://www.heizoel24.de/DailyPriceXml.ashx?zipcode=30982&litre=1500&unloadingpoints=1&oilgrade=standard&hose=hose_l
+    headers:
+      User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+    scan_interval: 3600
+    timeout: 30
+    sensor:
+      - name: "Heizöl Preis 100 L"
+        unique_id: heizoel24_preis_100l
+        icon: mdi:oil
+        unit_of_measurement: "€"
+        state_class: measurement
+        availability: "{{ value_json is defined and value_json.result is defined }}"
+        value_template: >-
+          {% set d = value_json.result.deliveries.delivery %}
+          {% set d = d[0] if d is list else d %}
+          {% set p = d.price %}
+          {% set p = p[0] if p is list else p %}
+          {% set t = p['#text'] if p is mapping else p %}
+          {{ (t | string | replace(',', '.')) | float(none) }}
+
+  # --------------------------------------------------------------------------
+  # 2) Marktindikatoren für den Trend (Yahoo Finance, ohne API-Key)
+  #    Brent-Rohöl (USD) und EUR/USD – darin spiegeln sich Krisen, OPEC-
+  #    Entscheidungen, Sanktionen usw. meist schon Tage vor dem Heizölpreis.
+  # --------------------------------------------------------------------------
+  - resource: "https://query1.finance.yahoo.com/v8/finance/chart/BZ=F?interval=1d&range=1mo"
+    headers:
+      User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+    scan_interval: 3600
+    sensor:
+      - name: "Brent Rohöl"
+        unique_id: heizoel_brent_usd
+        icon: mdi:barrel
+        unit_of_measurement: "USD/bbl"
+        state_class: measurement
+        value_template: "{{ value_json.chart.result[0].meta.regularMarketPrice | float(none) }}"
+      - name: "Brent Änderung 5 Tage"
+        unique_id: heizoel_brent_change_5d
+        icon: mdi:percent
+        unit_of_measurement: "%"
+        value_template: >-
+          {% set c = value_json.chart.result[0].indicators.quote[0].close | select('number') | list %}
+          {{ ((c[-1] / c[-6] - 1) * 100) | round(2) if c | length > 5 else none }}
+
+  - resource: "https://query1.finance.yahoo.com/v8/finance/chart/EURUSD=X?interval=1d&range=1mo"
+    headers:
+      User-Agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+    scan_interval: 3600
+    sensor:
+      - name: "EUR USD Kurs"
+        unique_id: heizoel_eurusd
+        icon: mdi:currency-eur
+        state_class: measurement
+        value_template: "{{ value_json.chart.result[0].meta.regularMarketPrice | float(none) }}"
+      - name: "EUR USD Änderung 5 Tage"
+        unique_id: heizoel_eurusd_change_5d
+        icon: mdi:percent
+        unit_of_measurement: "%"
+        value_template: >-
+          {% set c = value_json.chart.result[0].indicators.quote[0].close | select('number') | list %}
+          {{ ((c[-1] / c[-6] - 1) * 100) | round(2) if c | length > 5 else none }}
+
+sensor:
+  # Preisänderung des Heizöls über 7 Tage (absolut in €/100 L)
+  - platform: statistics
+    name: "Heizöl Änderung 7 Tage"
+    unique_id: heizoel24_change_7d
+    entity_id: sensor.heizol_preis_100_l
+    state_characteristic: change
+    max_age:
+      days: 7
+    sampling_size: 500
+    precision: 2
+
+  - platform: statistics
+    name: "Heizöl Mittel 7 Tage"
+    unique_id: heizoel24_mean_7d
+    entity_id: sensor.heizol_preis_100_l
+    state_characteristic: mean
+    max_age:
+      days: 7
+    sampling_size: 500
+    precision: 2
+
+template:
+  - sensor:
+      - name: "Heizöl Gesamtpreis 1500 L"
+        unique_id: heizoel24_gesamt_1500l
+        icon: mdi:cash
+        unit_of_measurement: "€"
+        state_class: measurement
+        state: >-
+          {% set p = states('sensor.heizol_preis_100_l') | float(none) %}
+          {{ (p * 15) | round(2) if p is not none else none }}
+
+      # Brent in Euro: Ölpreis in USD bereinigt um den Wechselkurs.
+      # (Steigt der Dollar, wird Öl für uns teurer, auch bei gleichem Brent-Preis.)
+      - name: "Brent in EUR Änderung 5 Tage"
+        unique_id: heizoel_brent_eur_change_5d
+        unit_of_measurement: "%"
+        icon: mdi:chart-line
+        state: >-
+          {% set b = states('sensor.brent_anderung_5_tage') | float(none) %}
+          {% set e = states('sensor.eur_usd_anderung_5_tage') | float(0) %}
+          {{ (b - e) | round(2) if b is not none else none }}
+
+      # ------------------------------------------------------------------
+      # Trend-Score: 60 % Markt (Brent in EUR, läuft dem Heizöl voraus)
+      #              40 % bisherige Heizöl-Preisbewegung der letzten 7 Tage
+      # > +1,5  => steigend   |  < -1,5 => fallend  |  sonst seitwärts
+      # ------------------------------------------------------------------
+      - name: "Heizöl Trend Score"
+        unique_id: heizoel24_trend_score
+        icon: mdi:scale-balance
+        state: >-
+          {% set brent = states('sensor.brent_in_eur_anderung_5_tage') | float(0) %}
+          {% set ch = states('sensor.heizol_anderung_7_tage') | float(0) %}
+          {% set mean = states('sensor.heizol_mittel_7_tage') | float(0) %}
+          {% set oil = (ch / mean * 100) if mean > 0 else 0 %}
+          {{ (0.6 * brent + 0.4 * oil) | round(2) }}
+        attributes:
+          heizoel_7d_prozent: >-
+            {% set ch = states('sensor.heizol_anderung_7_tage') | float(0) %}
+            {% set mean = states('sensor.heizol_mittel_7_tage') | float(0) %}
+            {{ ((ch / mean * 100) if mean > 0 else 0) | round(2) }}
+          brent_eur_5d_prozent: "{{ states('sensor.brent_in_eur_anderung_5_tage') }}"
+
+      - name: "Heizöl Trend"
+        unique_id: heizoel24_trend
+        icon: >-
+          {% set s = states('sensor.heizol_trend_score') | float(0) %}
+          {{ 'mdi:trending-up' if s > 1.5 else 'mdi:trending-down' if s < -1.5 else 'mdi:trending-neutral' }}
+        state: >-
+          {% set s = states('sensor.heizol_trend_score') | float(0) %}
+          {{ 'steigend' if s > 1.5 else 'fallend' if s < -1.5 else 'seitwärts' }}
+        attributes:
+          score: "{{ states('sensor.heizol_trend_score') }}"
+          heizoel_7d_prozent: "{{ state_attr('sensor.heizol_trend_score', 'heizoel_7d_prozent') }}"
+          brent_eur_5d_prozent: "{{ state_attr('sensor.heizol_trend_score', 'brent_eur_5d_prozent') }}"
+          empfehlung: >-
+            {% set s = states('sensor.heizol_trend_score') | float(0) %}
+            {{ 'Eher bald kaufen – Preise ziehen an' if s > 1.5
+               else 'Abwarten lohnt sich evtl. – Preise geben nach' if s < -1.5
+               else 'Keine klare Richtung' }}

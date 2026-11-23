@@ -1,0 +1,42 @@
+# Dashboard -> Bearbeiten -> Karte hinzufügen -> "Manuell" -> diesen YAML einfügen
+type: vertical-stack
+cards:
+  - type: tile
+    entity: sensor.heizol_preis_100_l
+    name: Heizöl je 100 L (Pattensen, 1500 L, 60 m Schlauch)
+    icon: mdi:oil
+    tap_action:
+      action: url
+      url_path: "https://www.heizoel24.de/heizoel/angebotsliste?zipCode=30982&amount=1500&stations=1&product=1"
+  - type: glance
+    show_state: true
+    entities:
+      - entity: sensor.heizol_gesamtpreis_1500_l
+        name: Gesamt 1500 L
+      - entity: sensor.heizol_trend
+        name: Trend
+      - entity: sensor.brent_rohol
+        name: Brent
+  - type: markdown
+    content: >-
+      **{{ state_attr('sensor.heizol_trend','empfehlung') }}**  
+      Heizöl 7 Tage: {{ state_attr('sensor.heizol_trend','heizoel_7d_prozent') }} % ·
+      Brent (EUR) 5 Tage: {{ state_attr('sensor.heizol_trend','brent_eur_5d_prozent') }} %
+      {% if states('input_select.heizoel_ki_trend') not in ['unknown','unavailable','unbekannt'] %}
+
+      🤖 KI-Einschätzung: **{{ states('input_select.heizoel_ki_trend') }}** –
+      {{ states('input_text.heizoel_ki_begruendung') }}
+      {% endif %}
+  # Langzeitstatistik -> funktioniert unabhängig von der Recorder-Aufbewahrung
+  - type: statistics-graph
+    title: Heizölpreis – letzte 30 Tage
+    entities:
+      - entity: sensor.heizol_preis_100_l
+        name: €/100 L
+    days_to_show: 30
+    period: day
+    chart_type: line
+    stat_types:
+      - mean
+      - min
+      - max

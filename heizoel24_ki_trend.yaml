@@ -1,0 +1,76 @@
+###############################################################################
+# OPTIONAL: KI-Einschätzung der Weltlage (Sahnehäubchen)
+#
+# Benötigt Home Assistant ≥ 2025.8 und eine eingerichtete "AI Task"-Entität
+# (z. B. über die Anthropic-, OpenAI- oder Google-Gemini-Integration).
+# Am aussagekräftigsten ist es, wenn beim Anbieter die Websuche aktiviert ist,
+# damit aktuelle Nachrichten (OPEC+, Nahost, Russland/Ukraine, Sanktionen,
+# US-Lagerbestände, Konjunktur, CO2-Preis) einfließen.
+#
+# Einbinden ebenfalls als Package; ai_task.DEINE_ENTITAET anpassen.
+###############################################################################
+
+input_select:
+  heizoel_ki_trend:
+    name: Heizöl KI-Trend
+    icon: mdi:robot
+    options:
+      - steigend
+      - seitwärts
+      - fallend
+      - unbekannt
+    initial: unbekannt
+
+input_text:
+  heizoel_ki_begruendung:
+    name: Heizöl KI-Begründung
+    max: 255
+
+automation:
+  - id: heizoel_ki_trend_taeglich
+    alias: "Heizöl – KI-Trend der Weltlage"
+    triggers:
+      - trigger: time
+        at: "07:30:00"
+    actions:
+      - action: ai_task.generate_data
+        data:
+          task_name: Heizöl Trend
+          entity_id: ai_task.DEINE_ENTITAET
+          instructions: >-
+            Du bist Energiemarkt-Analyst. Schätze ein, ob der Heizölpreis in
+            Deutschland in den nächsten 2–4 Wochen eher steigt, fällt oder
+            seitwärts läuft. Berücksichtige die aktuelle Weltlage (Konflikte,
+            OPEC+, Sanktionen, Lagerbestände, Konjunktur, Wechselkurs EUR/USD,
+            Jahreszeit/Nachfrage) sowie diese aktuellen Daten:
+            Heizöl jetzt {{ states('sensor.heizol_preis_100_l') }} €/100 L,
+            Änderung 7 Tage {{ state_attr('sensor.heizol_trend','heizoel_7d_prozent') }} %,
+            Brent {{ states('sensor.brent_rohol') }} USD,
+            Brent in EUR 5 Tage {{ states('sensor.brent_in_eur_anderung_5_tage') }} %.
+            Antworte knapp auf Deutsch, Begründung maximal 200 Zeichen.
+          structure:
+            richtung:
+              description: Erwartete Preisrichtung
+              required: true
+              selector:
+                select:
+                  options:
+                    - steigend
+                    - seitwärts
+                    - fallend
+            begruendung:
+              description: Kurze Begründung (max. 200 Zeichen)
+              required: true
+              selector:
+                text:
+        response_variable: ki
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.heizoel_ki_trend
+        data:
+          option: "{{ ki.data.richtung }}"
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.heizoel_ki_begruendung
+        data:
+          value: "{{ ki.data.begruendung[:250] }}"
