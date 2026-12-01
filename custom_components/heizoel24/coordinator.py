@@ -11,7 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .api import (
@@ -52,11 +52,11 @@ type Heizoel24ConfigEntry = ConfigEntry[Heizoel24Coordinator]
 class Heizoel24Data:
     """Alle Werte für die Sensoren."""
 
-    offer: OilOffer
-    fetched_at: datetime
+    offer: OilOffer | None
+    fetched_at: datetime | None
     stale: bool
     fetch_error: str | None
-    total_price: float
+    total_price: float | None
     market: MarketData
     brent_eur_change_5d: float | None
     oil_change_7d: float | None
@@ -187,7 +187,9 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
     def _oil_change_7d(self, now: datetime, price: float) -> float | None:
         return self._change_since(self.history, now, 7, price)
 
-    async def _get_offer(self, now: datetime) -> tuple[OilOffer, bool, str | None]:
+    async def _get_offer(
+        self, now: datetime
+    ) -> tuple[OilOffer | None, bool, str | None]:
         """Preis holen, dabei heizöl24 schonen.
 
         Rückgabe: (Angebot, veraltet, Fehlermeldung)
@@ -201,7 +203,9 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
                 error = f"Pausiert bis {dt_util.as_local(self.blocked_until):%d.%m. %H:%M}"
             return self.last_offer, blocked, error
         if blocked:
-            raise UpdateFailed(
+            # Noch kein Preis bekannt: heizöl24 trotzdem nicht anfragen.
+            # Marktdaten und KI-Trend laufen unabhängig davon weiter.
+            return None, True, (
                 f"heizöl24 pausiert bis {dt_util.as_local(self.blocked_until):%d.%m. %H:%M}"
             )
 
@@ -241,8 +245,6 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
             dt_util.as_local(self.blocked_until).strftime("%d.%m. %H:%M"),
         )
         self._save()
-        if self.last_offer is None:
-            raise UpdateFailed(message)
         return self.last_offer, True, message
 
     async def _async_update_data(self) -> Heizoel24Data:
@@ -282,15 +284,21 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
             brent_eur = round(((1 + market.brent_change_5d / 100) / (1 + e) - 1) * 100, 2)
 
         self._save()
-        oil_change = self._oil_change_7d(now, offer.price_100l)
+        oil_change = (
+            self._oil_change_7d(now, offer.price_100l) if offer is not None else None
+        )
         score, trend = compute_trend(brent_eur, oil_change)
 
         return Heizoel24Data(
             offer=offer,
-            fetched_at=self.last_fetch or now,
+            fetched_at=self.last_fetch,
             stale=stale,
             fetch_error=fetch_error,
-            total_price=round(offer.price_100l * int(s[CONF_LITRE]) / 100, 2),
+            total_price=(
+                round(offer.price_100l * int(s[CONF_LITRE]) / 100, 2)
+                if offer is not None
+                else None
+            ),
             market=market,
             brent_eur_change_5d=brent_eur,
             oil_change_7d=oil_change,

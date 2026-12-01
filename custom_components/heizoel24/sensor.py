@@ -39,6 +39,8 @@ class Heizoel24SensorDescription(SensorEntityDescription):
 
     value_fn: Callable[[Heizoel24Coordinator, Heizoel24Data], Any]
     attrs_fn: Callable[[Heizoel24Coordinator, Heizoel24Data], dict[str, Any]] | None = None
+    # Nur verfügbar, wenn heizöl24 schon einen Preis geliefert hat
+    needs_offer: bool = False
 
 
 def _trend_icon(trend: str | None) -> str:
@@ -57,13 +59,14 @@ SENSORS: tuple[Heizoel24SensorDescription, ...] = (
         native_unit_of_measurement=CURRENCY_EURO,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
+        needs_offer=True,
         value_fn=lambda c, d: d.offer.price_100l,
         attrs_fn=lambda c, d: {
             "postleitzahl": c.settings[CONF_ZIPCODE],
             "menge_liter": c.settings[CONF_LITRE],
             "entladestellen": c.settings[CONF_UNLOADING_POINTS],
             "schlauch": c.settings[CONF_HOSE],
-            "abgerufen": d.fetched_at.isoformat(),
+            "abgerufen": d.fetched_at.isoformat() if d.fetched_at else None,
             "veraltet": d.stale,
             "hinweis": d.fetch_error,
             **d.offer.details,
@@ -76,6 +79,7 @@ SENSORS: tuple[Heizoel24SensorDescription, ...] = (
         native_unit_of_measurement=CURRENCY_EURO,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
+        needs_offer=True,
         value_fn=lambda c, d: d.total_price,
     ),
     Heizoel24SensorDescription(
@@ -103,6 +107,7 @@ SENSORS: tuple[Heizoel24SensorDescription, ...] = (
         icon="mdi:percent",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
+        needs_offer=True,
         value_fn=lambda c, d: d.oil_change_7d,
     ),
     Heizoel24SensorDescription(
@@ -186,11 +191,16 @@ class Heizoel24Sensor(CoordinatorEntity[Heizoel24Coordinator], SensorEntity):
 
     @property
     def available(self) -> bool:
-        return super().available and self.coordinator.data is not None
+        if self.entity_description.key == "ki_trend":
+            return True  # gespeicherte KI-Einschätzung, unabhängig vom Abruf
+        data = self.coordinator.data
+        if not super().available or data is None:
+            return False
+        return not self.entity_description.needs_offer or data.offer is not None
 
     @property
     def native_value(self) -> Any:
-        if self.coordinator.data is None:
+        if not self.available:
             return None
         return self.entity_description.value_fn(self.coordinator, self.coordinator.data)
 
@@ -202,6 +212,6 @@ class Heizoel24Sensor(CoordinatorEntity[Heizoel24Coordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        if self.entity_description.attrs_fn is None or self.coordinator.data is None:
+        if self.entity_description.attrs_fn is None or not self.available:
             return None
         return self.entity_description.attrs_fn(self.coordinator, self.coordinator.data)

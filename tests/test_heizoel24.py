@@ -193,6 +193,17 @@ async def test_429_without_cache(hass: HomeAssistant, aioclient_mock, freezer):
     entry = await _setup(hass)
     assert entry.state is config_entries.ConfigEntryState.LOADED
     assert hass.states.get("sensor.heizoel24_preis").state == "unavailable"
+    assert hass.states.get("sensor.heizoel24_gesamtpreis").state == "unavailable"
+    # Marktdaten und KI-Trend laufen unabhängig von heizöl24
+    assert hass.states.get("sensor.heizoel24_brent").state == "80.0"
+    assert hass.states.get("sensor.heizoel24_trend").state == "seitwaerts"
+    assert hass.states.get("sensor.heizoel24_ki_trend").state == "unknown"
+    await hass.services.async_call(
+        DOMAIN, "set_ki_trend", {"richtung": "steigend", "begruendung": "Test"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.heizoel24_ki_trend").state == "steigend"
     coordinator = entry.runtime_data
     # Retry-After 3 h > Mindestpause 2 h
     assert (coordinator.blocked_until - dt_util.utcnow()).total_seconds() > 10000
