@@ -26,7 +26,10 @@ UPDATE_INTERVAL = timedelta(hours=1)
 HISTORY_DAYS = 35
 
 HEIZOEL24_URL = "https://www.heizoel24.de/DailyPriceXml.ashx"
-YAHOO_URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1mo"
+YAHOO_URL = "https://{host}.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1mo"
+STOOQ_URL = "https://stooq.com/q/l/?s=cb.f&f=sd2t2ohlcv&h&e=csv"
+FRED_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=DCOILBRENTEU"
+ECB_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml"
 SYMBOL_BRENT = "BZ=F"
 SYMBOL_EURUSD = "EURUSD=X"
 

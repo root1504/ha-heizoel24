@@ -109,6 +109,11 @@ SENSORS: tuple[Heizoel24SensorDescription, ...] = (
         native_unit_of_measurement="USD/bbl",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda c, d: d.market.brent_usd,
+        attrs_fn=lambda c, d: {
+            "quelle": d.market.brent_source,
+            "aenderung_5_tage": d.market.brent_change_5d,
+            "fehler": d.market.errors or None,
+        },
     ),
     Heizoel24SensorDescription(
         key="brent_eur_aenderung_5_tage",
@@ -125,6 +130,7 @@ SENSORS: tuple[Heizoel24SensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=4,
         value_fn=lambda c, d: d.market.eurusd,
+        attrs_fn=lambda c, d: {"quelle": d.market.eurusd_source},
     ),
     Heizoel24SensorDescription(
         key="ki_trend",

@@ -22,8 +22,9 @@ cards:
             'fallend': '📉 Preise geben nach – abwarten kann sich lohnen',
             'seitwaerts': '➡️ Keine klare Richtung'}.get(s, 'Trend wird ermittelt …') }}**
 
-      Heizöl 7 Tage: {{ states('sensor.heizoel24_aenderung_7_tage') }} % ·
-      Brent (EUR) 5 Tage: {{ states('sensor.heizoel24_brent_eur_aenderung_5_tage') }} %
+      {% macro pct(e) %}{% set v = states(e) %}{{ v ~ ' %' if is_number(v) else '–' }}{% endmacro %}
+      Heizöl 7 Tage: {{ pct('sensor.heizoel24_aenderung_7_tage') }} ·
+      Brent (EUR) 5 Tage: {{ pct('sensor.heizoel24_brent_eur_aenderung_5_tage') }}
       {% set ki = states('sensor.heizoel24_ki_trend') %}
       {% if ki not in ['unknown', 'unavailable'] %}
 

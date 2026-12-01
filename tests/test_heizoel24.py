@@ -30,14 +30,35 @@ def _yahoo(price, closes):
     }
 
 
-def _mock(aioclient_mock):
+ECB = (
+    '<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" '
+    'xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref"><Cube>'
+    + "".join(
+        f'<Cube time="2026-11-{d:02d}"><Cube currency="USD" rate="1.1000"/>'
+        '<Cube currency="JPY" rate="160"/></Cube>'
+        for d in range(30, 20, -1)
+    )
+    + "</Cube></gesmes:Envelope>"
+)
+STOOQ = "Symbol,Date,Time,Open,High,Low,Close,Volume\nCB.F,2026-12-01,08:00:00,94,95,93,94.5,0\n"
+FRED = "observation_date,DCOILBRENTEU\n2026-11-20,70\n2026-11-21,.\n" + "".join(
+    f"2026-11-2{i},{v}\n" for i, v in zip(range(2, 9), [71, 72, 73, 74, 75, 76, 80])
+)
+
+
+def _mock(aioclient_mock, yahoo=True, stooq=True, fred=True, ecb=True):
     aioclient_mock.get(re.compile(r"https://www\.heizoel24\.de/.*"), text=XML)
-    aioclient_mock.get(
-        re.compile(r".*BZ=F.*"), json=_yahoo(80.0, [70, 71, None, 72, 73, 74, 75, 80])
-    )
-    aioclient_mock.get(
-        re.compile(r".*EURUSD=X.*"), json=_yahoo(1.1, [1.1] * 8)
-    )
+    if yahoo:
+        aioclient_mock.get(
+            re.compile(r".*yahoo.*BZ=F.*"),
+            json=_yahoo(80.0, [70, 71, None, 72, 73, 74, 75, 80]),
+        )
+        aioclient_mock.get(re.compile(r".*yahoo.*EURUSD.*"), json=_yahoo(1.1, [1.1] * 8))
+    else:
+        aioclient_mock.get(re.compile(r".*yahoo.*"), status=429)
+    aioclient_mock.get(re.compile(r".*stooq.*"), text=STOOQ if stooq else "", status=200 if stooq else 500)
+    aioclient_mock.get(re.compile(r".*fred.*"), text=FRED if fred else "", status=200 if fred else 500)
+    aioclient_mock.get(re.compile(r".*ecb.*"), text=ECB if ecb else "", status=200 if ecb else 500)
 
 
 def test_parse():
@@ -109,13 +130,41 @@ async def test_sensors_and_service(hass: HomeAssistant, aioclient_mock):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_yahoo_down(hass: HomeAssistant, aioclient_mock):
-    aioclient_mock.get(re.compile(r"https://www\.heizoel24\.de/.*"), text=XML)
-    aioclient_mock.get(re.compile(r".*yahoo.*"), status=500)
+async def _setup(hass):
     entry = MockConfigEntry(domain=DOMAIN, data=DATA, unique_id="x")
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
+    return entry
+
+
+async def test_fallback_stooq_and_ecb(hass: HomeAssistant, aioclient_mock):
+    _mock(aioclient_mock, yahoo=False)
+    await _setup(hass)
+    brent = hass.states.get("sensor.heizoel24_brent")
+    assert brent.state == "94.5"
+    assert brent.attributes["quelle"] == "Stooq"
+    eurusd = hass.states.get("sensor.heizoel24_eurusd")
+    assert eurusd.state == "1.1"
+    assert eurusd.attributes["quelle"] == "EZB"
+    # Stooq liefert keinen Verlauf -> am ersten Tag noch keine Änderung
+    assert hass.states.get("sensor.heizoel24_brent_eur_aenderung_5_tage").state == "unknown"
+
+
+async def test_fallback_fred(hass: HomeAssistant, aioclient_mock):
+    _mock(aioclient_mock, yahoo=False, stooq=False)
+    await _setup(hass)
+    assert hass.states.get("sensor.heizoel24_brent").attributes["quelle"] == "FRED"
+    assert hass.states.get("sensor.heizoel24_brent").state == "80.0"
+    # 80 / 72 - 1 = 11,11 %, EUR/USD unverändert
+    assert hass.states.get("sensor.heizoel24_brent_eur_aenderung_5_tage").state == "11.11"
+
+
+async def test_all_market_sources_down(hass: HomeAssistant, aioclient_mock, caplog):
+    _mock(aioclient_mock, yahoo=False, stooq=False, fred=False, ecb=False)
+    await _setup(hass)
+    assert "Brent-Kurs konnte von keiner Quelle geladen werden" in caplog.text
     assert hass.states.get("sensor.heizoel24_preis").state == "98.45"
     assert hass.states.get("sensor.heizoel24_brent").state == "unknown"
+    assert hass.states.get("sensor.heizoel24_brent").attributes["fehler"]
     assert hass.states.get("sensor.heizoel24_trend").state == "seitwaerts"

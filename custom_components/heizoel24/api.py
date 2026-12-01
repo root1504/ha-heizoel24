@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass, field
+import io
+import json
+import logging
 import xml.etree.ElementTree as ET
 
 import aiohttp
 
 from .const import (
+    ECB_URL,
+    FRED_URL,
     HEIZOEL24_URL,
+    STOOQ_URL,
     HOSE_STANDARD,
     SYMBOL_BRENT,
     SYMBOL_EURUSD,
@@ -16,7 +23,17 @@ from .const import (
     YAHOO_URL,
 )
 
+_LOGGER = logging.getLogger(__name__)
 TIMEOUT = aiohttp.ClientTimeout(total=30)
+FETCH_ERRORS = (
+    aiohttp.ClientError,
+    TimeoutError,
+    KeyError,
+    IndexError,
+    TypeError,
+    ValueError,
+    ET.ParseError,
+)
 HEADERS = {"User-Agent": USER_AGENT}
 
 
@@ -44,6 +61,9 @@ class MarketData:
     brent_change_5d: float | None = None
     eurusd: float | None = None
     eurusd_change_5d: float | None = None
+    brent_source: str | None = None
+    eurusd_source: str | None = None
+    errors: list[str] = field(default_factory=list)
 
 
 def _to_float(text: str | None) -> float | None:
@@ -111,33 +131,116 @@ def _change_5d(closes: list) -> float | None:
     return round((values[-1] / values[-6] - 1) * 100, 2)
 
 
-async def _fetch_symbol(
-    session: aiohttp.ClientSession, symbol: str
-) -> tuple[float | None, float | None]:
+async def _get(session: aiohttp.ClientSession, url: str) -> str:
     async with session.get(
-        YAHOO_URL.format(symbol=symbol), headers=HEADERS, timeout=TIMEOUT
+        url, headers={**HEADERS, "Accept": "*/*"}, timeout=TIMEOUT
     ) as resp:
         resp.raise_for_status()
-        data = await resp.json(content_type=None)
+        return await resp.text()
+
+
+# --- Brent ------------------------------------------------------------------
+
+
+async def _brent_yahoo(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
+    last_err: Exception | None = None
+    for host in ("query1", "query2"):
+        try:
+            data = json.loads(
+                await _get(session, YAHOO_URL.format(host=host, symbol=SYMBOL_BRENT))
+            )
+            result = data["chart"]["result"][0]
+            closes = [
+                c for c in result["indicators"]["quote"][0].get("close") or []
+                if isinstance(c, (int, float))
+            ]
+            price = result["meta"].get("regularMarketPrice") or (closes[-1] if closes else None)
+            if price is None:
+                raise ValueError("kein Kurs")
+            return float(price), closes
+        except FETCH_ERRORS as err:
+            last_err = err
+    raise Heizoel24Error(f"Yahoo: {last_err!r}")
+
+
+async def _brent_stooq(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
+    text = await _get(session, STOOQ_URL)
+    rows = list(csv.DictReader(io.StringIO(text)))
+    price = float(rows[0]["Close"])  # "N/D" -> ValueError
+    return price, []
+
+
+async def _brent_fred(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
+    text = await _get(session, FRED_URL)
+    values = []
+    for row in list(csv.reader(io.StringIO(text)))[1:]:
+        try:
+            values.append(float(row[1]))
+        except (IndexError, ValueError):
+            continue  # "." = kein Handelstag
+    if not values:
+        raise ValueError("keine Werte")
+    return values[-1], values[-30:]
+
+
+# --- EUR/USD (Europäische Zentralbank) ----------------------------------------
+
+
+async def _eurusd_ecb(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
+    root = ET.fromstring(await _get(session, ECB_URL))
+    rates: list[tuple[str, float]] = []
+    for day in root.iter():
+        if day.get("time") is None:
+            continue
+        for cur in day:
+            if cur.get("currency") == "USD":
+                rates.append((day.get("time"), float(cur.get("rate"))))
+    if not rates:
+        raise ValueError("kein USD-Kurs")
+    rates.sort()
+    closes = [r for _, r in rates][-30:]
+    return closes[-1], closes
+
+
+async def _eurusd_yahoo(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
+    data = json.loads(await _get(session, YAHOO_URL.format(host="query1", symbol=SYMBOL_EURUSD)))
     result = data["chart"]["result"][0]
-    price = result["meta"].get("regularMarketPrice")
-    closes = result["indicators"]["quote"][0].get("close") or []
-    return (float(price) if price is not None else None, _change_5d(closes))
+    closes = [
+        c for c in result["indicators"]["quote"][0].get("close") or []
+        if isinstance(c, (int, float))
+    ]
+    return float(result["meta"]["regularMarketPrice"]), closes
+
+
+async def _first_working(session, sources) -> tuple[float | None, list[float], str | None, list[str]]:
+    errors: list[str] = []
+    for name, fn in sources:
+        try:
+            price, closes = await fn(session)
+            return price, closes, name, errors
+        except (Heizoel24Error, *FETCH_ERRORS) as err:
+            errors.append(f"{name}: {err!r}")
+            _LOGGER.debug("Kursquelle %s fehlgeschlagen: %r", name, err)
+    return None, [], None, errors
 
 
 async def fetch_market(session: aiohttp.ClientSession) -> MarketData:
-    """Brent und EUR/USD abrufen. Fehler führen zu leeren Werten, nicht zum Abbruch."""
+    """Brent und EUR/USD abrufen, mit Ausweichquellen.
+
+    Fehler führen zu leeren Werten, nicht zum Abbruch der Integration.
+    """
     market = MarketData()
-    try:
-        market.brent_usd, market.brent_change_5d = await _fetch_symbol(
-            session, SYMBOL_BRENT
-        )
-    except (aiohttp.ClientError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
-        pass
-    try:
-        market.eurusd, market.eurusd_change_5d = await _fetch_symbol(
-            session, SYMBOL_EURUSD
-        )
-    except (aiohttp.ClientError, TimeoutError, KeyError, IndexError, TypeError, ValueError):
-        pass
+    (
+        market.brent_usd, closes, market.brent_source, errors
+    ) = await _first_working(
+        session, (("Yahoo", _brent_yahoo), ("Stooq", _brent_stooq), ("FRED", _brent_fred))
+    )
+    market.brent_change_5d = _change_5d(closes)
+    market.errors.extend(errors)
+
+    (
+        market.eurusd, closes, market.eurusd_source, errors
+    ) = await _first_working(session, (("EZB", _eurusd_ecb), ("Yahoo", _eurusd_yahoo)))
+    market.eurusd_change_5d = _change_5d(closes)
+    market.errors.extend(errors)
     return market

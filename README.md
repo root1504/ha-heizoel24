@@ -72,5 +72,11 @@ Der Trend ist ein grober Hinweis und keine Prognose.
   füllt sich ab der Installation.
 - `DailyPriceXml.ashx` ist eine inoffizielle Schnittstelle von heizöl24 und kann sich ändern.
   Vergleiche den Preis nach der Einrichtung einmal mit heizoel24.de.
-- Marktdaten stammen von Yahoo Finance. Fällt Yahoo aus, läuft der Heizölpreis trotzdem weiter.
+- Marktdaten, jeweils mit Ausweichquellen:
+  - **Brent:** Yahoo Finance, ersatzweise Stooq, ersatzweise FRED (dort einige Tage verzögert)
+  - **EUR/USD:** Europäische Zentralbank, ersatzweise Yahoo
+
+  Das Attribut `quelle` am Brent-Sensor zeigt, welche Quelle gerade genutzt wird. Ist keine
+  Quelle erreichbar, steht der Grund im Attribut `fehler` und im Home-Assistant-Protokoll.
+  Der Heizölpreis läuft in jedem Fall weiter.
 - Ohne HACS gibt es die reine YAML-Variante im Ordner [`yaml-variante/`](yaml-variante/).
