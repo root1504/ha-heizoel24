@@ -63,6 +63,9 @@ SENSORS: tuple[Heizoel24SensorDescription, ...] = (
             "menge_liter": c.settings[CONF_LITRE],
             "entladestellen": c.settings[CONF_UNLOADING_POINTS],
             "schlauch": c.settings[CONF_HOSE],
+            "abgerufen": d.fetched_at.isoformat(),
+            "veraltet": d.stale,
+            "hinweis": d.fetch_error,
             **d.offer.details,
         },
     ),
@@ -182,7 +185,13 @@ class Heizoel24Sensor(CoordinatorEntity[Heizoel24Coordinator], SensorEntity):
         )
 
     @property
+    def available(self) -> bool:
+        return super().available and self.coordinator.data is not None
+
+    @property
     def native_value(self) -> Any:
+        if self.coordinator.data is None:
+            return None
         return self.entity_description.value_fn(self.coordinator, self.coordinator.data)
 
     @property
@@ -193,6 +202,6 @@ class Heizoel24Sensor(CoordinatorEntity[Heizoel24Coordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        if self.entity_description.attrs_fn is None:
+        if self.entity_description.attrs_fn is None or self.coordinator.data is None:
             return None
         return self.entity_description.attrs_fn(self.coordinator, self.coordinator.data)

@@ -41,7 +41,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: Heizoel24ConfigEntry) ->
     """Eintrag einrichten."""
     coordinator = Heizoel24Coordinator(hass, entry)
     await coordinator.async_load()
-    await coordinator.async_config_entry_first_refresh()
+    # Kein first_refresh: ein Fehler soll keine schnelle Wiederholungsschleife
+    # auslösen (das verlängert eine 429-Sperre). Der Coordinator versucht es
+    # selbst mit Pausen erneut.
+    await coordinator.async_refresh()
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -54,4 +57,5 @@ async def _async_reload(hass: HomeAssistant, entry: Heizoel24ConfigEntry) -> Non
 
 async def async_unload_entry(hass: HomeAssistant, entry: Heizoel24ConfigEntry) -> bool:
     """Eintrag entladen."""
+    await entry.runtime_data.async_flush()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

@@ -14,14 +14,25 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import Heizoel24Error, MarketData, OilOffer, fetch_market, fetch_offer
+from .api import (
+    Heizoel24Error,
+    MarketData,
+    OilOffer,
+    RateLimitedError,
+    fetch_market,
+    fetch_offer,
+)
 from .const import (
     CONF_HOSE,
     CONF_LITRE,
     CONF_UNLOADING_POINTS,
     CONF_ZIPCODE,
     DOMAIN,
+    ERROR_BACKOFF_MAX,
+    ERROR_BACKOFF_START,
     HISTORY_DAYS,
+    MIN_FETCH_INTERVAL,
+    RATE_LIMIT_PAUSE,
     TREND_FALLING,
     TREND_RISING,
     TREND_SIDEWAYS,
@@ -42,6 +53,9 @@ class Heizoel24Data:
     """Alle Werte für die Sensoren."""
 
     offer: OilOffer
+    fetched_at: datetime
+    stale: bool
+    fetch_error: str | None
     total_price: float
     market: MarketData
     brent_eur_change_5d: float | None
@@ -87,6 +101,10 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
         self.market_history: list[tuple[datetime, float, float | None]] = []
         self.ki_trend: dict[str, Any] = {}
         self._market_warned = False
+        self.last_offer: OilOffer | None = None
+        self.last_fetch: datetime | None = None
+        self.blocked_until: datetime | None = None
+        self._fail_count = 0
 
     @property
     def settings(self) -> dict[str, Any]:
@@ -104,18 +122,43 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
             if parsed is not None:
                 self.market_history.append((parsed, float(brent), eurusd))
         self.ki_trend = stored.get("ki_trend", {})
+        if last := stored.get("last_offer"):
+            self.last_offer = OilOffer(
+                price_100l=float(last["price"]), details=last.get("details", {})
+            )
+            self.last_fetch = dt_util.parse_datetime(last["fetched_at"])
+        if blocked := stored.get("blocked_until"):
+            self.blocked_until = dt_util.parse_datetime(blocked)
+        self._fail_count = int(stored.get("fail_count", 0))
 
     def _save(self) -> None:
-        self._store.async_delay_save(
-            lambda: {
-                "history": [(ts.isoformat(), p) for ts, p in self.history],
-                "market_history": [
-                    (ts.isoformat(), b, e) for ts, b, e in self.market_history
-                ],
-                "ki_trend": self.ki_trend,
-            },
-            10,
-        )
+        self._store.async_delay_save(self._stored_data, 2)
+
+    async def async_flush(self) -> None:
+        """Sofort speichern (z. B. beim Entladen)."""
+        await self._store.async_save(self._stored_data())
+
+    def _stored_data(self) -> dict[str, Any]:
+        return {
+            "history": [(ts.isoformat(), p) for ts, p in self.history],
+            "market_history": [
+                (ts.isoformat(), b, e) for ts, b, e in self.market_history
+            ],
+            "ki_trend": self.ki_trend,
+            "last_offer": (
+                {
+                    "price": self.last_offer.price_100l,
+                    "details": self.last_offer.details,
+                    "fetched_at": self.last_fetch.isoformat(),
+                }
+                if self.last_offer and self.last_fetch
+                else None
+            ),
+            "blocked_until": (
+                self.blocked_until.isoformat() if self.blocked_until else None
+            ),
+            "fail_count": self._fail_count,
+            }
 
     def set_ki_trend(self, direction: str, reason: str) -> None:
         """KI-Einschätzung speichern (vom Dienst aufgerufen)."""
@@ -144,7 +187,24 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
     def _oil_change_7d(self, now: datetime, price: float) -> float | None:
         return self._change_since(self.history, now, 7, price)
 
-    async def _async_update_data(self) -> Heizoel24Data:
+    async def _get_offer(self, now: datetime) -> tuple[OilOffer, bool, str | None]:
+        """Preis holen, dabei heizöl24 schonen.
+
+        Rückgabe: (Angebot, veraltet, Fehlermeldung)
+        """
+        blocked = self.blocked_until is not None and now < self.blocked_until
+        recent = self.last_fetch is not None and now - self.last_fetch < MIN_FETCH_INTERVAL
+
+        if self.last_offer is not None and (recent or blocked):
+            error = None
+            if blocked:
+                error = f"Pausiert bis {dt_util.as_local(self.blocked_until):%d.%m. %H:%M}"
+            return self.last_offer, blocked, error
+        if blocked:
+            raise UpdateFailed(
+                f"heizöl24 pausiert bis {dt_util.as_local(self.blocked_until):%d.%m. %H:%M}"
+            )
+
         s = self.settings
         try:
             offer = await fetch_offer(
@@ -154,13 +214,44 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
                 int(s[CONF_UNLOADING_POINTS]),
                 s[CONF_HOSE],
             )
+        except RateLimitedError as err:
+            pause = max(
+                RATE_LIMIT_PAUSE, timedelta(seconds=err.retry_after or 0)
+            )
+            self.blocked_until = now + pause
+            message = str(err)
         except Heizoel24Error as err:
-            raise UpdateFailed(str(err)) from err
+            self._fail_count += 1
+            pause = min(
+                ERROR_BACKOFF_START * 2 ** (self._fail_count - 1), ERROR_BACKOFF_MAX
+            )
+            self.blocked_until = now + pause
+            message = str(err)
+        else:
+            self.last_offer = offer
+            self.last_fetch = now
+            self.blocked_until = None
+            self._fail_count = 0
+            self.history.append((now, offer.price_100l))
+            return offer, False, None
+
+        _LOGGER.warning(
+            "%s – nächster Versuch frühestens %s",
+            message,
+            dt_util.as_local(self.blocked_until).strftime("%d.%m. %H:%M"),
+        )
+        self._save()
+        if self.last_offer is None:
+            raise UpdateFailed(message)
+        return self.last_offer, True, message
+
+    async def _async_update_data(self) -> Heizoel24Data:
+        s = self.settings
+        now = dt_util.utcnow()
+        offer, stale, fetch_error = await self._get_offer(now)
 
         market = await fetch_market(self._session)
 
-        now = dt_util.utcnow()
-        self.history.append((now, offer.price_100l))
         cutoff = now - timedelta(days=HISTORY_DAYS)
         self.history = [(ts, p) for ts, p in self.history if ts >= cutoff]
 
@@ -196,6 +287,9 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
 
         return Heizoel24Data(
             offer=offer,
+            fetched_at=self.last_fetch or now,
+            stale=stale,
+            fetch_error=fetch_error,
             total_price=round(offer.price_100l * int(s[CONF_LITRE]) / 100, 2),
             market=market,
             brent_eur_change_5d=brent_eur,

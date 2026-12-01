@@ -15,7 +15,8 @@
     "error": {
       "invalid_zipcode": "Bitte eine 5-stellige deutsche Postleitzahl eingeben.",
       "no_price": "heizöl24 hat für diese Angaben keinen Preis geliefert.",
-      "cannot_connect": "heizöl24 ist nicht erreichbar."
+      "cannot_connect": "heizöl24 ist nicht erreichbar.",
+      "rate_limited": "heizöl24 blockiert gerade zu viele Anfragen (429). Bitte in ein paar Stunden erneut versuchen."
     },
     "abort": {
       "already_configured": "Diese Bestellung ist bereits eingerichtet."
@@ -36,7 +37,8 @@
     "error": {
       "invalid_zipcode": "Bitte eine 5-stellige deutsche Postleitzahl eingeben.",
       "no_price": "heizöl24 hat für diese Angaben keinen Preis geliefert.",
-      "cannot_connect": "heizöl24 ist nicht erreichbar."
+      "cannot_connect": "heizöl24 ist nicht erreichbar.",
+      "rate_limited": "heizöl24 blockiert gerade zu viele Anfragen (429). Bitte in ein paar Stunden erneut versuchen."
     }
   },
   "selector": {

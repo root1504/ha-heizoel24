@@ -19,7 +19,7 @@ from homeassistant.helpers.selector import (
     TextSelector,
 )
 
-from .api import Heizoel24Error, NoPriceError, fetch_offer
+from .api import Heizoel24Error, NoPriceError, RateLimitedError, fetch_offer
 from .const import (
     CONF_HOSE,
     CONF_LITRE,
@@ -82,6 +82,8 @@ async def _validate(flow, data: dict[str, Any]) -> str | None:
         )
     except NoPriceError:
         return "no_price"
+    except RateLimitedError:
+        return "rate_limited"
     except Heizoel24Error:
         return "cannot_connect"
     return None

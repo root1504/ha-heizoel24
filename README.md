@@ -68,6 +68,11 @@ Der Trend ist ein grober Hinweis und keine Prognose.
 
 ## Hinweise
 
+- heizöl24 wird höchstens einmal pro Stunde abgefragt, auch nicht öfter bei Neustarts.
+  Meldet heizöl24 „429 Too Many Requests“, pausiert die Integration mindestens 2 Stunden
+  und zeigt so lange den letzten Preis an. Im Attribut `veraltet` steht dann `true`,
+  im Attribut `hinweis` der Grund. Die YAML-Variante bitte **nicht** zusätzlich aktiv lassen,
+  sonst fragen beide ab.
 - Der Preis wird stündlich abgefragt. Die 30-Tage-Grafik nutzt die Langzeitstatistik und
   füllt sich ab der Installation.
 - `DailyPriceXml.ashx` ist eine inoffizielle Schnittstelle von heizöl24 und kann sich ändern.

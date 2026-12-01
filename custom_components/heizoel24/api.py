@@ -45,6 +45,21 @@ class NoPriceError(Heizoel24Error):
     """Antwort enthielt keinen Preis."""
 
 
+class RateLimitedError(Heizoel24Error):
+    """heizöl24 hat mit 429 Too Many Requests geantwortet."""
+
+    def __init__(self, retry_after: int | None) -> None:
+        super().__init__("heizöl24 meldet zu viele Anfragen (429)")
+        self.retry_after = retry_after
+
+
+def _retry_after(value: str | None) -> int | None:
+    try:
+        return max(0, int(value)) if value else None
+    except ValueError:
+        return None
+
+
 @dataclass
 class OilOffer:
     """Bestpreis-Angebot von heizöl24."""
@@ -117,6 +132,8 @@ async def fetch_offer(
         async with session.get(
             HEIZOEL24_URL, params=params, headers=HEADERS, timeout=TIMEOUT
         ) as resp:
+            if resp.status == 429:
+                raise RateLimitedError(_retry_after(resp.headers.get("Retry-After")))
             resp.raise_for_status()
             text = await resp.text()
     except (aiohttp.ClientError, TimeoutError) as err:

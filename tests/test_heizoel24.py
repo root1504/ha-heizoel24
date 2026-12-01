@@ -1,10 +1,12 @@
 """Tests für die Heizöl24-Integration."""
 
 import re
+from datetime import timedelta
 
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.heizoel24.api import parse_heizoel24_xml
@@ -168,3 +170,82 @@ async def test_all_market_sources_down(hass: HomeAssistant, aioclient_mock, capl
     assert hass.states.get("sensor.heizoel24_brent").state == "unknown"
     assert hass.states.get("sensor.heizoel24_brent").attributes["fehler"]
     assert hass.states.get("sensor.heizoel24_trend").state == "seitwaerts"
+
+
+def _heizoel_calls(aioclient_mock):
+    return sum(1 for c in aioclient_mock.mock_calls if "heizoel24.de" in str(c[1]))
+
+
+def _mock_market(aioclient_mock):
+    aioclient_mock.get(re.compile(r".*yahoo.*BZ=F.*"), json=_yahoo(80.0, [80] * 8))
+    aioclient_mock.get(re.compile(r".*yahoo.*EURUSD.*"), json=_yahoo(1.1, [1.1] * 8))
+    aioclient_mock.get(re.compile(r".*ecb.*"), text=ECB)
+
+
+async def test_429_without_cache(hass: HomeAssistant, aioclient_mock, freezer):
+    """429 beim ersten Start: Einrichtung klappt, keine Wiederholungsschleife."""
+    aioclient_mock.get(
+        re.compile(r"https://www\.heizoel24\.de/.*"),
+        status=429,
+        headers={"Retry-After": "10800"},
+    )
+    _mock_market(aioclient_mock)
+    entry = await _setup(hass)
+    assert entry.state is config_entries.ConfigEntryState.LOADED
+    assert hass.states.get("sensor.heizoel24_preis").state == "unavailable"
+    coordinator = entry.runtime_data
+    # Retry-After 3 h > Mindestpause 2 h
+    assert (coordinator.blocked_until - dt_util.utcnow()).total_seconds() > 10000
+
+    calls = _heizoel_calls(aioclient_mock)
+    freezer.tick(timedelta(hours=1, minutes=1))
+    await coordinator.async_refresh()
+    assert _heizoel_calls(aioclient_mock) == calls  # während der Pause kein Abruf
+
+    # Pause gilt auch nach dem Neuladen der Integration
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _heizoel_calls(aioclient_mock) == calls
+
+
+async def test_restart_uses_cache(hass: HomeAssistant, aioclient_mock):
+    """Neustart innerhalb einer Stunde fragt heizöl24 nicht erneut ab."""
+    _mock(aioclient_mock)
+    entry = await _setup(hass)
+    assert _heizoel_calls(aioclient_mock) == 1
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _heizoel_calls(aioclient_mock) == 1
+    state = hass.states.get("sensor.heizoel24_preis")
+    assert state.state == "98.45"
+    assert state.attributes["veraltet"] is False
+
+
+async def test_429_with_cache(hass: HomeAssistant, aioclient_mock, freezer):
+    """429 bei vorhandenem Preis: alter Preis bleibt sichtbar, als veraltet markiert."""
+    _mock(aioclient_mock)
+    entry = await _setup(hass)
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(re.compile(r"https://www\.heizoel24\.de/.*"), status=429)
+    _mock_market(aioclient_mock)
+    freezer.tick(timedelta(hours=1))
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.heizoel24_preis")
+    assert state.state == "98.45"
+    assert state.attributes["veraltet"] is True
+    assert "429" in state.attributes["hinweis"]
+
+
+async def test_backoff_on_errors(hass: HomeAssistant, aioclient_mock, freezer):
+    """Sonstige Fehler: Wartezeit verdoppelt sich."""
+    aioclient_mock.get(re.compile(r"https://www\.heizoel24\.de/.*"), status=500)
+    _mock_market(aioclient_mock)
+    entry = await _setup(hass)
+    c = entry.runtime_data
+    first = c.blocked_until - dt_util.utcnow()
+    assert timedelta(minutes=14) < first <= timedelta(minutes=15)
+    freezer.tick(timedelta(minutes=16))
+    await c.async_refresh()
+    second = c.blocked_until - dt_util.utcnow()
+    assert timedelta(minutes=29) < second <= timedelta(minutes=30)

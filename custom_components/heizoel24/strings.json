@@ -15,7 +15,8 @@
     "error": {
       "invalid_zipcode": "Please enter a 5-digit German postal code.",
       "no_price": "heizoel24 returned no price for these settings.",
-      "cannot_connect": "Cannot reach heizoel24."
+      "cannot_connect": "Cannot reach heizoel24.",
+      "rate_limited": "heizoel24 is rate limiting requests (429). Please try again in a few hours."
     },
     "abort": {
       "already_configured": "This order is already configured."
@@ -36,7 +37,8 @@
     "error": {
       "invalid_zipcode": "Please enter a 5-digit German postal code.",
       "no_price": "heizoel24 returned no price for these settings.",
-      "cannot_connect": "Cannot reach heizoel24."
+      "cannot_connect": "Cannot reach heizoel24.",
+      "rate_limited": "heizoel24 is rate limiting requests (429). Please try again in a few hours."
     }
   },
   "selector": {

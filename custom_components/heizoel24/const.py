@@ -23,6 +23,13 @@ DEFAULT_UNLOADING_POINTS = 1
 DEFAULT_HOSE = HOSE_60
 
 UPDATE_INTERVAL = timedelta(hours=1)
+# heizöl24 nie häufiger abfragen (auch nicht nach Neustarts)
+MIN_FETCH_INTERVAL = timedelta(minutes=55)
+# Pause nach "429 Too Many Requests", falls kein Retry-After geliefert wird
+RATE_LIMIT_PAUSE = timedelta(hours=2)
+# Wartezeit nach sonstigen Fehlern: 15 min, 30 min, 1 h, 2 h, max. 4 h
+ERROR_BACKOFF_START = timedelta(minutes=15)
+ERROR_BACKOFF_MAX = timedelta(hours=4)
 HISTORY_DAYS = 35
 
 HEIZOEL24_URL = "https://www.heizoel24.de/DailyPriceXml.ashx"
