@@ -42,13 +42,13 @@ ECB = (
     )
     + "</Cube></gesmes:Envelope>"
 )
-STOOQ = "Symbol,Date,Time,Open,High,Low,Close,Volume\nCB.F,2026-12-01,08:00:00,94,95,93,94.5,0\n"
+CNBC = {"FormattedQuoteResult": {"FormattedQuote": [{"symbol": "@LCO.1", "last": "94.50"}]}}
 FRED = "observation_date,DCOILBRENTEU\n2026-11-20,70\n2026-11-21,.\n" + "".join(
     f"2026-11-2{i},{v}\n" for i, v in zip(range(2, 9), [71, 72, 73, 74, 75, 76, 80])
 )
 
 
-def _mock(aioclient_mock, yahoo=True, stooq=True, fred=True, ecb=True):
+def _mock(aioclient_mock, yahoo=True, cnbc=False, fred=True, ecb=True):
     aioclient_mock.get(re.compile(r"https://www\.heizoel24\.de/.*"), text=XML)
     if yahoo:
         aioclient_mock.get(
@@ -58,7 +58,10 @@ def _mock(aioclient_mock, yahoo=True, stooq=True, fred=True, ecb=True):
         aioclient_mock.get(re.compile(r".*yahoo.*EURUSD.*"), json=_yahoo(1.1, [1.1] * 8))
     else:
         aioclient_mock.get(re.compile(r".*yahoo.*"), status=429)
-    aioclient_mock.get(re.compile(r".*stooq.*"), text=STOOQ if stooq else "", status=200 if stooq else 500)
+    if cnbc:
+        aioclient_mock.get(re.compile(r".*cnbc.*"), json=CNBC)
+    else:
+        aioclient_mock.get(re.compile(r".*cnbc.*"), status=503)
     aioclient_mock.get(re.compile(r".*fred.*"), text=FRED if fred else "", status=200 if fred else 500)
     aioclient_mock.get(re.compile(r".*ecb.*"), text=ECB if ecb else "", status=200 if ecb else 500)
 
@@ -140,21 +143,23 @@ async def _setup(hass):
     return entry
 
 
-async def test_fallback_stooq_and_ecb(hass: HomeAssistant, aioclient_mock):
-    _mock(aioclient_mock, yahoo=False)
+async def test_cnbc_and_ecb(hass: HomeAssistant, aioclient_mock):
+    _mock(aioclient_mock, yahoo=False, cnbc=True)
     await _setup(hass)
     brent = hass.states.get("sensor.heizoel24_brent")
     assert brent.state == "94.5"
-    assert brent.attributes["quelle"] == "Stooq"
+    assert brent.attributes["quelle"] == "CNBC"
+    # Yahoo wird gar nicht erst gefragt, wenn CNBC liefert
+    assert not any("yahoo" in str(c[1]) and "BZ" in str(c[1]) for c in aioclient_mock.mock_calls)
     eurusd = hass.states.get("sensor.heizoel24_eurusd")
     assert eurusd.state == "1.1"
     assert eurusd.attributes["quelle"] == "EZB"
-    # Stooq liefert keinen Verlauf -> am ersten Tag noch keine Änderung
+    # CNBC liefert keinen Verlauf -> am ersten Tag noch keine Änderung
     assert hass.states.get("sensor.heizoel24_brent_eur_aenderung_5_tage").state == "unknown"
 
 
 async def test_fallback_fred(hass: HomeAssistant, aioclient_mock):
-    _mock(aioclient_mock, yahoo=False, stooq=False)
+    _mock(aioclient_mock, yahoo=False)
     await _setup(hass)
     assert hass.states.get("sensor.heizoel24_brent").attributes["quelle"] == "FRED"
     assert hass.states.get("sensor.heizoel24_brent").state == "80.0"
@@ -163,7 +168,7 @@ async def test_fallback_fred(hass: HomeAssistant, aioclient_mock):
 
 
 async def test_all_market_sources_down(hass: HomeAssistant, aioclient_mock, caplog):
-    _mock(aioclient_mock, yahoo=False, stooq=False, fred=False, ecb=False)
+    _mock(aioclient_mock, yahoo=False, fred=False, ecb=False)
     await _setup(hass)
     assert "Brent-Kurs konnte von keiner Quelle geladen werden" in caplog.text
     assert hass.states.get("sensor.heizoel24_preis").state == "98.45"
@@ -177,6 +182,7 @@ def _heizoel_calls(aioclient_mock):
 
 
 def _mock_market(aioclient_mock):
+    aioclient_mock.get(re.compile(r".*cnbc.*"), status=503)
     aioclient_mock.get(re.compile(r".*yahoo.*BZ=F.*"), json=_yahoo(80.0, [80] * 8))
     aioclient_mock.get(re.compile(r".*yahoo.*EURUSD.*"), json=_yahoo(1.1, [1.1] * 8))
     aioclient_mock.get(re.compile(r".*ecb.*"), text=ECB)
@@ -260,3 +266,23 @@ async def test_backoff_on_errors(hass: HomeAssistant, aioclient_mock, freezer):
     await c.async_refresh()
     second = c.blocked_until - dt_util.utcnow()
     assert timedelta(minutes=29) < second <= timedelta(minutes=30)
+
+
+async def test_yahoo_429_cooldown(hass: HomeAssistant, aioclient_mock, freezer):
+    """Nach 429 wird Yahoo 6 Stunden nicht mehr angefragt, Fehler sind kurz."""
+    _mock(aioclient_mock, yahoo=False)
+    entry = await _setup(hass)
+    errors = hass.states.get("sensor.heizoel24_brent").attributes["fehler"]
+    assert "Yahoo: 429 Too Many Requests" in errors
+    assert "CNBC: 503 Service Unavailable" in errors
+
+    def yahoo_calls():
+        return sum(1 for c in aioclient_mock.mock_calls if "yahoo" in str(c[1]) and "BZ" in str(c[1]))
+
+    before = yahoo_calls()
+    freezer.tick(timedelta(hours=2))
+    await entry.runtime_data.async_refresh()
+    assert yahoo_calls() == before
+    freezer.tick(timedelta(hours=5))
+    await entry.runtime_data.async_refresh()
+    assert yahoo_calls() == before + 1

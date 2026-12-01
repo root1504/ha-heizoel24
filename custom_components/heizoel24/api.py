@@ -1,9 +1,11 @@
-"""Zugriff auf heizöl24 und Marktdaten (Yahoo Finance)."""
+"""Zugriff auf heizöl24 und Marktdaten (CNBC, Yahoo, FRED, EZB)."""
 
 from __future__ import annotations
 
 import csv
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from http import HTTPStatus
 import io
 import json
 import logging
@@ -12,10 +14,10 @@ import xml.etree.ElementTree as ET
 import aiohttp
 
 from .const import (
+    CNBC_QUOTE_URL,
     ECB_URL,
     FRED_URL,
     HEIZOEL24_URL,
-    STOOQ_URL,
     HOSE_STANDARD,
     SYMBOL_BRENT,
     SYMBOL_EURUSD,
@@ -148,47 +150,64 @@ def _change_5d(closes: list) -> float | None:
     return round((values[-1] / values[-6] - 1) * 100, 2)
 
 
-async def _get(session: aiohttp.ClientSession, url: str) -> str:
+async def _get(
+    session: aiohttp.ClientSession, url: str, timeout: aiohttp.ClientTimeout = TIMEOUT
+) -> str:
     async with session.get(
-        url, headers={**HEADERS, "Accept": "*/*"}, timeout=TIMEOUT
+        url, headers={**HEADERS, "Accept": "*/*"}, timeout=timeout
     ) as resp:
         resp.raise_for_status()
         return await resp.text()
 
 
+def _short_error(err: BaseException) -> str:
+    """Kurze, lesbare Fehlermeldung."""
+    if isinstance(err, aiohttp.ClientResponseError):
+        try:
+            phrase = err.message or HTTPStatus(err.status).phrase
+        except ValueError:
+            phrase = ""
+        return f"{err.status} {phrase}".strip()
+    if isinstance(err, TimeoutError):
+        return "Zeitüberschreitung"
+    if isinstance(err, aiohttp.ClientError):
+        return type(err).__name__
+    return f"{type(err).__name__}: {err}"[:120]
+
+
+# Quellen nach Fehlern eine Weile auslassen, statt sie stündlich zu belasten
+_cooldown_until: dict[str, datetime] = {}
+COOLDOWN_RATE_LIMIT = timedelta(hours=6)
+COOLDOWN_ERROR = timedelta(hours=1)
+
+
 # --- Brent ------------------------------------------------------------------
 
 
-async def _brent_yahoo(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
-    last_err: Exception | None = None
-    for host in ("query1", "query2"):
-        try:
-            data = json.loads(
-                await _get(session, YAHOO_URL.format(host=host, symbol=SYMBOL_BRENT))
-            )
-            result = data["chart"]["result"][0]
-            closes = [
-                c for c in result["indicators"]["quote"][0].get("close") or []
-                if isinstance(c, (int, float))
-            ]
-            price = result["meta"].get("regularMarketPrice") or (closes[-1] if closes else None)
-            if price is None:
-                raise ValueError("kein Kurs")
-            return float(price), closes
-        except FETCH_ERRORS as err:
-            last_err = err
-    raise Heizoel24Error(f"Yahoo: {last_err!r}")
-
-
-async def _brent_stooq(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
-    text = await _get(session, STOOQ_URL)
-    rows = list(csv.DictReader(io.StringIO(text)))
-    price = float(rows[0]["Close"])  # "N/D" -> ValueError
+async def _brent_cnbc(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
+    data = json.loads(await _get(session, CNBC_QUOTE_URL))
+    quote = data["FormattedQuoteResult"]["FormattedQuote"][0]
+    price = float(str(quote["last"]).replace(",", ""))
+    if price <= 0:
+        raise ValueError("ungültiger Kurs")
     return price, []
 
 
+async def _brent_yahoo(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
+    data = json.loads(await _get(session, YAHOO_URL.format(host="query1", symbol=SYMBOL_BRENT)))
+    result = data["chart"]["result"][0]
+    closes = [
+        c for c in result["indicators"]["quote"][0].get("close") or []
+        if isinstance(c, (int, float))
+    ]
+    price = result["meta"].get("regularMarketPrice") or (closes[-1] if closes else None)
+    if price is None:
+        raise ValueError("kein Kurs")
+    return float(price), closes
+
+
 async def _brent_fred(session: aiohttp.ClientSession) -> tuple[float, list[float]]:
-    text = await _get(session, FRED_URL)
+    text = await _get(session, FRED_URL, aiohttp.ClientTimeout(total=15))
     values = []
     for row in list(csv.reader(io.StringIO(text)))[1:]:
         try:
@@ -229,15 +248,29 @@ async def _eurusd_yahoo(session: aiohttp.ClientSession) -> tuple[float, list[flo
     return float(result["meta"]["regularMarketPrice"]), closes
 
 
-async def _first_working(session, sources) -> tuple[float | None, list[float], str | None, list[str]]:
+async def _first_working(
+    session, sources
+) -> tuple[float | None, list[float], str | None, list[str]]:
     errors: list[str] = []
+    now = datetime.now(UTC)
     for name, fn in sources:
+        if (until := _cooldown_until.get(name)) and now < until:
+            errors.append(f"{name}: pausiert bis {until.astimezone():%H:%M}")
+            continue
         try:
             price, closes = await fn(session)
-            return price, closes, name, errors
         except (Heizoel24Error, *FETCH_ERRORS) as err:
-            errors.append(f"{name}: {err!r}")
+            rate_limited = (
+                isinstance(err, aiohttp.ClientResponseError) and err.status == 429
+            )
+            _cooldown_until[name] = now + (
+                COOLDOWN_RATE_LIMIT if rate_limited else COOLDOWN_ERROR
+            )
+            errors.append(f"{name}: {_short_error(err)}")
             _LOGGER.debug("Kursquelle %s fehlgeschlagen: %r", name, err)
+        else:
+            _cooldown_until.pop(name, None)
+            return price, closes, name, errors
     return None, [], None, errors
 
 
@@ -250,7 +283,7 @@ async def fetch_market(session: aiohttp.ClientSession) -> MarketData:
     (
         market.brent_usd, closes, market.brent_source, errors
     ) = await _first_working(
-        session, (("Yahoo", _brent_yahoo), ("Stooq", _brent_stooq), ("FRED", _brent_fred))
+        session, (("CNBC", _brent_cnbc), ("Yahoo", _brent_yahoo), ("FRED", _brent_fred))
     )
     market.brent_change_5d = _change_5d(closes)
     market.errors.extend(errors)

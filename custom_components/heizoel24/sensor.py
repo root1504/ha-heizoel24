@@ -169,7 +169,7 @@ class Heizoel24Sensor(CoordinatorEntity[Heizoel24Coordinator], SensorEntity):
     """Ein Heizöl24-Sensor."""
 
     _attr_has_entity_name = True
-    _attr_attribution = "Daten: heizoel24.de, Yahoo Finance"
+    _attr_attribution = "Daten: heizoel24.de, CNBC/Yahoo/FRED, EZB"
     entity_description: Heizoel24SensorDescription
 
     def __init__(

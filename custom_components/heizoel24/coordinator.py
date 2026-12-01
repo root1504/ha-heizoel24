@@ -268,7 +268,7 @@ class Heizoel24Coordinator(DataUpdateCoordinator[Heizoel24Data]):
             self._market_warned = True
         self.market_history = [m for m in self.market_history if m[0] >= cutoff]
 
-        # Quellen ohne Kursverlauf (z. B. Stooq): Änderung aus eigener Historie
+        # Quellen ohne Kursverlauf (z. B. CNBC): Änderung aus eigener Historie
         if market.brent_change_5d is None and market.brent_usd is not None:
             market.brent_change_5d = self._change_since(
                 [(ts, b) for ts, b, _ in self.market_history], now, 5, market.brent_usd

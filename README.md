@@ -45,7 +45,7 @@ Dashboard bearbeiten → **Karte hinzufügen** → **Manuell** → den Inhalt vo
 | `sensor.heizoel24_trend` | `steigend` / `seitwaerts` / `fallend` |
 | `sensor.heizoel24_trend_score` | Zahlenwert hinter dem Trend |
 | `sensor.heizoel24_aenderung_7_tage` | Heizöl-Preisänderung über 7 Tage in % |
-| `sensor.heizoel24_brent` | Brent-Rohöl in USD |
+| `sensor.heizoel24_brent` | Brent-Rohöl in USD, Attribute `quelle` und `fehler` |
 | `sensor.heizoel24_brent_eur_aenderung_5_tage` | Brent in Euro, Änderung über 5 Tage in % |
 | `sensor.heizoel24_eurusd` | Wechselkurs EUR/USD |
 | `sensor.heizoel24_ki_trend` | KI-Einschätzung, mit Begründung als Attribut |
@@ -78,7 +78,9 @@ Der Trend ist ein grober Hinweis und keine Prognose.
 - `DailyPriceXml.ashx` ist eine inoffizielle Schnittstelle von heizöl24 und kann sich ändern.
   Vergleiche den Preis nach der Einrichtung einmal mit heizoel24.de.
 - Marktdaten, jeweils mit Ausweichquellen:
-  - **Brent:** Yahoo Finance, ersatzweise Stooq, ersatzweise FRED (dort einige Tage verzögert)
+  - **Brent:** CNBC, ersatzweise Yahoo Finance, ersatzweise FRED (dort einige Tage verzögert).
+    Eine Quelle, die einen Fehler meldet, wird eine Stunde lang ausgelassen, nach
+    „429 Too Many Requests“ sechs Stunden lang.
   - **EUR/USD:** Europäische Zentralbank, ersatzweise Yahoo
 
   Das Attribut `quelle` am Brent-Sensor zeigt, welche Quelle gerade genutzt wird. Ist keine
